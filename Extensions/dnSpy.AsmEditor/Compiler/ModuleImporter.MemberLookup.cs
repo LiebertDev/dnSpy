@@ -115,15 +115,61 @@ namespace dnSpy.AsmEditor.Compiler {
 				return null;
 			}
 
-			public MethodDef? FindMethod(MethodDef compiledMethod) {
+			MethodDef? FindMethod(MethodDef compiledMethod) {
 				if (methods.TryGetValue(compiledMethod, out var targetMethod))
 					return targetMethod;
 				foreach (var o in compiledMethod.Overrides) {
 					targetMethod = LookupOverride(o);
-					if (targetMethod is not null)
+					if (targetMethod is not null && methods.ContainsKey(targetMethod))
 						return targetMethod;
 				}
 				return null;
+			}
+
+			public Dictionary<MethodDef, MethodDef> MatchMethods(IList<MethodDef> compiledMethods, Dictionary<MethodDef, MethodDef> editedMethods) {
+				var matches = new Dictionary<MethodDef, MethodDef>();
+				foreach (var compiledMethod in compiledMethods) {
+					if (editedMethods.TryGetValue(compiledMethod, out var targetMethod)) {
+						matches.Add(compiledMethod, targetMethod);
+						Remove(targetMethod);
+					}
+				}
+				foreach (var compiledMethod in compiledMethods) {
+					if (!matches.ContainsKey(compiledMethod) && FindMethod(compiledMethod) is MethodDef targetMethod) {
+						matches.Add(compiledMethod, targetMethod);
+						Remove(targetMethod);
+					}
+				}
+
+				// A No-PIA stub can reference the canonical type in place of the original embedded type.
+				// Match equivalent signatures only after reserving the edited method and exact matches.
+				Dictionary<MethodDef, MethodDef?>? equivalentMatches = null;
+				foreach (var compiledMethod in compiledMethods) {
+					if (matches.ContainsKey(compiledMethod) || FindEquivalentMethod(compiledMethod) is not MethodDef targetMethod)
+						continue;
+					equivalentMatches ??= new Dictionary<MethodDef, MethodDef?>();
+					equivalentMatches[targetMethod] = equivalentMatches.ContainsKey(targetMethod) ? null : compiledMethod;
+				}
+				if (equivalentMatches is not null) {
+					foreach (var pair in equivalentMatches) {
+						if (pair.Value is MethodDef compiledMethod)
+							matches.Add(compiledMethod, pair.Key);
+					}
+				}
+				return matches;
+			}
+
+			MethodDef? FindEquivalentMethod(MethodDef compiledMethod) {
+				MethodDef? match = null;
+				foreach (var method in methods.Values) {
+					if (!UTF8String.Equals(method.Name, compiledMethod.Name) ||
+						!comparer.EqualsWithTypeEquivalence(method.MethodSig, compiledMethod.MethodSig))
+						continue;
+					if (match is not null)
+						return null;
+					match = method;
+				}
+				return match;
 			}
 
 			public FieldDef? FindField(FieldDef compiledField) {
@@ -145,7 +191,7 @@ namespace dnSpy.AsmEditor.Compiler {
 				Debug.Assert(b);
 			}
 
-			public void Remove(MethodDef targetMethod) {
+			void Remove(MethodDef targetMethod) {
 				if (targetMethod.Module != targetType.Module)
 					throw new InvalidOperationException();
 				bool b = methods.Remove(targetMethod);
