@@ -77,6 +77,9 @@ namespace dnSpy.Analyzer.TreeNodes {
 				}
 			}
 
+			foreach (var caller in FindInterfaceCallers(analyzedMethod, HasAlreadyBeenFound, ct))
+				yield return caller;
+
 			ReleaseAnalyzer();
 		}
 

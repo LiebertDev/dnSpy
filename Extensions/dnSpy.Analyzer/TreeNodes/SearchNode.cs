@@ -47,6 +47,31 @@ namespace dnSpy.Analyzer.TreeNodes {
 		protected abstract IEnumerable<AnalyzerTreeNodeData> FetchChildren(CancellationToken ct);
 		internal IEnumerable<AnalyzerTreeNodeData> FetchChildrenInternal(CancellationToken token) => FetchChildren(token);
 
+		protected IEnumerable<AnalyzerTreeNodeData> FindInterfaceCallers(MethodDef implementation, Func<MethodDef, bool> hasAlreadyBeenFound, CancellationToken ct) {
+			foreach (var slot in InterfaceMethodCall.FindSlots(implementation)) {
+				ct.ThrowIfCancellationRequested();
+				// Callers can reference the interface assembly without referencing the implementation assembly.
+				var analyzer = new ScopedWhereUsedAnalyzer<AnalyzerTreeNodeData>(Context.DocumentService, slot.Method, FindCallers);
+				foreach (var caller in analyzer.PerformAnalysis(ct))
+					yield return caller;
+
+				IEnumerable<AnalyzerTreeNodeData> FindCallers(TypeDef type) {
+					foreach (var method in type.Methods) {
+						ct.ThrowIfCancellationRequested();
+						if (method.Body is null)
+							continue;
+						var instruction = method.Body.Instructions.FirstOrDefault(slot.Matches);
+						if (instruction is null || GetOriginalCodeLocation(method) is not MethodDef caller || hasAlreadyBeenFound(caller))
+							continue;
+						var node = new MethodNode(caller) { Context = Context };
+						if (caller == method)
+							node.SourceRef = new SourceRef(method, instruction.Offset, instruction.Operand as IMDTokenProvider);
+						yield return node;
+					}
+				}
+			}
+		}
+
 		public override void OnIsVisibleChanged() {
 			if (!TreeNode.IsVisible && asyncFetchChildrenHelper is not null && !asyncFetchChildrenHelper.CompletedSuccessfully) {
 				CancelAndClearChildren();
