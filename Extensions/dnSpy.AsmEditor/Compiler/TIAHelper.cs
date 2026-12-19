@@ -86,9 +86,7 @@ namespace dnSpy.AsmEditor.Compiler {
 				var asm = mod is null ? null : mod.Assembly;
 				if (asm is null)
 					return null;
-				bool isTypeLib = asm.CustomAttributes.IsDefined("System.Runtime.InteropServices.ImportedFromTypeLibAttribute") ||
-								asm.CustomAttributes.IsDefined("System.Runtime.InteropServices.PrimaryInteropAssemblyAttribute");
-				if (!isTypeLib)
+				if (!IsInteropAssembly(asm))
 					return null;
 			}
 
@@ -121,6 +119,11 @@ namespace dnSpy.AsmEditor.Compiler {
 			}
 			return new Info(scope, identifier);
 		}
+
+		public static bool IsInteropAssembly(AssemblyDef assembly) =>
+			assembly.CustomAttributes.IsDefined("System.Runtime.InteropServices.ImportedFromTypeLibAttribute") ||
+			assembly.CustomAttributes.IsDefined("System.Runtime.InteropServices.PrimaryInteropAssemblyAttribute");
+
 		static readonly byte[] empty = Array.Empty<byte>();
 
 		static byte[] Concat(byte[] a, byte b, byte[] c) {
