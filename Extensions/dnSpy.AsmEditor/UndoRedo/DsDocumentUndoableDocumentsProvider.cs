@@ -36,11 +36,26 @@ namespace dnSpy.AsmEditor.UndoRedo {
 		DsDocumentUndoableDocumentsProvider(IDocumentTabService documentTabService) => this.documentTabService = documentTabService;
 
 		IEnumerable<IUndoObject> IUndoableDocumentsProvider.GetObjects() {
-			foreach (var file in GetAllDocuments())
-				yield return GetUndoObject(file);
-		}
+			var tree = documentTabService.DocumentTreeView;
+			var modules = new Dictionary<ModuleDef, ModuleDocumentNode>();
+			foreach (var node in tree.GetAllModuleNodes()) {
+				var module = node.Document.ModuleDef;
+				if (module is null)
+					continue;
 
-		IEnumerable<IDsDocument> GetAllDocuments() => documentTabService.DocumentTreeView.GetAllCreatedDocumentNodes().Select(a => a.Document);
+				// Match FindNode(ModuleDef): prefer a module under an assembly to a standalone node.
+				if (!modules.TryGetValue(module, out var existing) ||
+					(existing.TreeNode.Parent?.Data is not AssemblyDocumentNode && node.TreeNode.Parent?.Data is AssemblyDocumentNode))
+					modules[module] = node;
+			}
+
+			foreach (var node in tree.GetAllCreatedDocumentNodes()) {
+				var document = node.Document;
+				if (document is IDsDotNetDocument && document.ModuleDef is ModuleDef module && modules.TryGetValue(module, out var moduleNode))
+					document = moduleNode.Document;
+				yield return GetUndoObjectNoChecks(document);
+			}
+		}
 
 		IUndoObject? IUndoableDocumentsProvider.GetUndoObject(object obj) {
 			if (obj is DocumentTreeNodeData node) {
