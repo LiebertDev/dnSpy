@@ -1264,10 +1264,9 @@ namespace dnSpy.AsmEditor.Compiler {
 						else
 							Create(compiledField);
 					}
+					var methodMatches = memberDict.MatchMethods(compiledType.Methods, editedMethodsToFix);
 					foreach (var compiledMethod in compiledType.Methods) {
-						MethodDef? targetMethod;
-						if ((targetMethod = memberDict.FindMethod(compiledMethod)) is not null || editedMethodsToFix.TryGetValue(compiledMethod, out targetMethod)) {
-							memberDict.Remove(targetMethod);
+						if (methodMatches.TryGetValue(compiledMethod, out var targetMethod)) {
 							isStub.Add(compiledMethod);
 							isStub.Add(targetMethod);
 							var editedMethod = targetModule.UpdateRowId(new MethodDefUser(targetMethod.Name));
@@ -1397,11 +1396,8 @@ namespace dnSpy.AsmEditor.Compiler {
 							importedType.NewFields.Add(Initialize(compiledField)!);
 					}
 					foreach (var compiledMethod in compiledType.Methods) {
-						MethodDef? targetMethod;
-						if ((targetMethod = memberDict.FindMethod(compiledMethod)!) is not null || editedMethodsToFix.TryGetValue(compiledMethod, out targetMethod)) {
+						if (isStub.Contains(compiledMethod))
 							Initialize(compiledMethod);
-							memberDict.Remove(targetMethod);
-						}
 						else
 							importedType.NewMethods.Add(Initialize(compiledMethod)!);
 					}
