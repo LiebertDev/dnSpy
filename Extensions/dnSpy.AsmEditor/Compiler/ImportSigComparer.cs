@@ -100,7 +100,6 @@ namespace dnSpy.AsmEditor.Compiler {
 		SigComparerOptions options;
 		readonly ImportSigComparerOptions importOptions;
 		readonly ModuleDef sourceModule;
-		bool compareTypeEquivalence;
 
 		bool DontCompareTypeScope => (options & SigComparerOptions.DontCompareTypeScope) != 0;
 		bool CompareMethodFieldDeclaringType => (options & SigComparerOptions.CompareMethodFieldDeclaringType) != 0;
@@ -128,23 +127,6 @@ namespace dnSpy.AsmEditor.Compiler {
 			this.options = options;
 			this.importOptions = importOptions ?? throw new ArgumentNullException(nameof(importOptions));
 			this.sourceModule = sourceModule;
-			compareTypeEquivalence = false;
-		}
-
-		public bool EqualsWithTypeEquivalence(MethodSig? a, MethodSig? b) {
-			var comparer = this;
-			comparer.compareTypeEquivalence = true;
-			return comparer.Equals(a, b);
-		}
-
-		static bool EquivalentSignatureTypes(ITypeDefOrRef? a, ITypeDefOrRef? b) {
-			const SigComparerOptions nameOptions = SigComparerOptions.DontCompareTypeScope | SigComparerOptions.DontProjectWinMDRefs;
-			var nameComparer = new SigComparer(nameOptions);
-			if (a is null || b is null || a is TypeSpec || b is TypeSpec || !nameComparer.Equals(a, b))
-				return false;
-			var typeA = a.ResolveTypeDef();
-			var typeB = b.ResolveTypeDef();
-			return typeA is not null && typeB is not null && nameComparer.Equals(typeA, typeB) && TIAHelper.Equivalent(typeA, typeB);
 		}
 
 		int GetHashCode_FnPtr_SystemIntPtr() =>
@@ -1102,12 +1084,10 @@ namespace dnSpy.AsmEditor.Compiler {
 
 				case ElementType.ValueType:
 				case ElementType.Class:
-					var typeA = ((ClassOrValueTypeSig)a).TypeDefOrRef;
-					var typeB = ((ClassOrValueTypeSig)b).TypeDefOrRef;
 					if (RawSignatureCompare)
-						result = TokenEquals(typeA, typeB);
+						result = TokenEquals(((ClassOrValueTypeSig)a).TypeDefOrRef, ((ClassOrValueTypeSig)b).TypeDefOrRef);
 					else
-						result = Equals(typeA, typeB) || (compareTypeEquivalence && EquivalentSignatureTypes(typeA, typeB));
+						result = Equals((IType)((ClassOrValueTypeSig)a).TypeDefOrRef, (IType)((ClassOrValueTypeSig)b).TypeDefOrRef);
 					break;
 
 				case ElementType.Var:
@@ -1125,11 +1105,8 @@ namespace dnSpy.AsmEditor.Compiler {
 								Equals(gia.GenericArguments, gib.GenericArguments);
 					}
 					else {
-						// Equivalence of embedded type arguments does not establish identity of a constructed type.
-						var comparer = this;
-						comparer.compareTypeEquivalence = false;
-						result = comparer.Equals(gia.GenericType, gib.GenericType) &&
-								comparer.Equals(gia.GenericArguments, gib.GenericArguments);
+						result = Equals(gia.GenericType, gib.GenericType) &&
+								Equals(gia.GenericArguments, gib.GenericArguments);
 					}
 					break;
 

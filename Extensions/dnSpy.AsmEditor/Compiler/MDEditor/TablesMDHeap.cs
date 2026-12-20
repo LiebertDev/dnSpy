@@ -65,7 +65,7 @@ namespace dnSpy.AsmEditor.Compiler.MDEditor {
 
 			public uint Create() {
 				uint rid = nextRid++;
-				rowsDict[rid] = default;
+				rowsDict.Add(rid, default);
 				Debug.Assert(firstModifiedRid <= rid);
 				return rid;
 			}
@@ -83,22 +83,7 @@ namespace dnSpy.AsmEditor.Compiler.MDEditor {
 				firstModifiedRid = Math.Min(firstModifiedRid, rid);
 			}
 
-			// Only use on tables whose row IDs are not referenced by other tables.
-			public void FilterRows(Predicate<TRow> keep) {
-				uint nextKeptRid = 1;
-				for (uint rid = 1; rid < nextRid; rid++) {
-					var row = Get(rid);
-					if (!keep(row))
-						continue;
-					if (nextKeptRid != rid)
-						Set(nextKeptRid, ref row);
-					nextKeptRid++;
-				}
-				firstModifiedRid = Math.Min(firstModifiedRid, nextKeptRid);
-				nextRid = nextKeptRid;
-			}
-
-			public override bool HasChanges => rowsDict.Count > 0 || nextRid != originalLastRid;
+			public override bool HasChanges => rowsDict.Count > 0;
 			public override uint FirstModifiedRowId => firstModifiedRid;
 			public override uint Rows => nextRid - 1;
 

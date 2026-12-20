@@ -1264,9 +1264,10 @@ namespace dnSpy.AsmEditor.Compiler {
 						else
 							Create(compiledField);
 					}
-					var methodMatches = memberDict.MatchMethods(compiledType.Methods, editedMethodsToFix);
 					foreach (var compiledMethod in compiledType.Methods) {
-						if (methodMatches.TryGetValue(compiledMethod, out var targetMethod)) {
+						MethodDef? targetMethod;
+						if ((targetMethod = memberDict.FindMethod(compiledMethod)) is not null || editedMethodsToFix.TryGetValue(compiledMethod, out targetMethod)) {
+							memberDict.Remove(targetMethod);
 							isStub.Add(compiledMethod);
 							isStub.Add(targetMethod);
 							var editedMethod = targetModule.UpdateRowId(new MethodDefUser(targetMethod.Name));
@@ -1396,8 +1397,11 @@ namespace dnSpy.AsmEditor.Compiler {
 							importedType.NewFields.Add(Initialize(compiledField)!);
 					}
 					foreach (var compiledMethod in compiledType.Methods) {
-						if (isStub.Contains(compiledMethod))
+						MethodDef? targetMethod;
+						if ((targetMethod = memberDict.FindMethod(compiledMethod)!) is not null || editedMethodsToFix.TryGetValue(compiledMethod, out targetMethod)) {
 							Initialize(compiledMethod);
+							memberDict.Remove(targetMethod);
+						}
 						else
 							importedType.NewMethods.Add(Initialize(compiledMethod)!);
 					}
@@ -2180,11 +2184,6 @@ namespace dnSpy.AsmEditor.Compiler {
 						return oldMethodToNewMethod[compiledMethod].TargetMember;
 				}
 
-				// Roslyn can emit a PIA reference where the original signature uses an embedded type.
-				targetMethod = FindMethod(td, mr, compareTypeEquivalence: true);
-				if (targetMethod is not null)
-					return targetMethod;
-
 				AddError(IM0004, string.Format(dnSpy_AsmEditor_Resources.ERR_IM_CouldNotFindMethod, mr));
 				return null;
 			}
@@ -2192,25 +2191,16 @@ namespace dnSpy.AsmEditor.Compiler {
 			return ImportNoCheckForDefs(mr);
 		}
 
-		MethodDef? FindMethod(TypeDef targetType, MemberRef mr, bool compareTypeEquivalence = false) {
+		MethodDef? FindMethod(TypeDef targetType, MemberRef mr) {
 			Debug2.Assert(importSigComparerOptions is not null);
 			var comparer = new ImportSigComparer(importSigComparerOptions, SIG_COMPARER_OPTIONS, targetModule);
-			MethodDef? equivalentMethod = null;
 			foreach (var method in targetType.Methods) {
 				if (!UTF8String.Equals(method.Name, mr.Name))
 					continue;
-				if (!compareTypeEquivalence) {
-					if (comparer.Equals(method.MethodSig, mr.MethodSig))
-						return method;
-					continue;
-				}
-				if (!comparer.EqualsWithTypeEquivalence(method.MethodSig, mr.MethodSig))
-					continue;
-				if (equivalentMethod is not null)
-					return null;
-				equivalentMethod = method;
+				if (comparer.Equals(method.MethodSig, mr.MethodSig))
+					return method;
 			}
-			return equivalentMethod;
+			return null;
 		}
 
 		IField? Import(IField? field) {

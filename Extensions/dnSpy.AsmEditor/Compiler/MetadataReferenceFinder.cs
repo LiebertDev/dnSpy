@@ -48,7 +48,6 @@ namespace dnSpy.AsmEditor.Compiler {
 
 		public IEnumerable<ModuleDef> Find(IEnumerable<string> extraAssemblyReferences) {
 			Initialize(extraAssemblyReferences);
-			AddInteropReferences();
 			yield return module;
 			foreach (var asm in assemblies.Values) {
 				foreach (var m in asm.Modules) {
@@ -67,65 +66,6 @@ namespace dnSpy.AsmEditor.Compiler {
 					assemblies[asm] = asm;
 			}
 		}
-
-		void AddInteropReferences() {
-			const string typeIdentifier = "System.Runtime.InteropServices.TypeIdentifierAttribute";
-			var embeddedTypes = new Dictionary<string, TypeDef>(StringComparer.Ordinal);
-			foreach (var type in module.Types) {
-				cancellationToken.ThrowIfCancellationRequested();
-				if (type.HasCustomAttributes && type.CustomAttributes.IsDefined(typeIdentifier))
-					embeddedTypes[type.FullName] = type;
-			}
-			if (embeddedTypes.Count == 0)
-				return;
-
-			// Embedding can remove the source module's AssemblyRef to the PIA. A dependency can still reference it.
-			var candidates = new HashSet<AssemblyDef>(AssemblyNameComparer.CompareAll);
-			var referencedInteropAssemblies = new List<AssemblyDef>();
-			foreach (var assembly in assemblies.Values) {
-				cancellationToken.ThrowIfCancellationRequested();
-				if (TIAHelper.IsInteropAssembly(assembly))
-					referencedInteropAssemblies.Add(assembly);
-				foreach (var dependency in assembly.Modules) {
-					foreach (var typeRef in dependency.GetTypeRefs()) {
-						cancellationToken.ThrowIfCancellationRequested();
-						if (typeRef.ResolutionScope is not AssemblyRef scope || assemblies.ContainsKey(scope) ||
-							!embeddedTypes.TryGetValue(typeRef.FullName, out var embedded))
-							continue;
-
-						var canonical = typeRef.Resolve();
-						if (canonical?.Module?.Assembly is AssemblyDef interopAssembly &&
-							TIAHelper.IsInteropAssembly(interopAssembly) &&
-							IsEquivalentInteropType(embedded, canonical))
-							candidates.Add(interopAssembly);
-					}
-				}
-			}
-
-			var ambiguous = new HashSet<AssemblyDef>(AssemblyNameComparer.CompareAll);
-			foreach (var embedded in embeddedTypes.Values) {
-				cancellationToken.ThrowIfCancellationRequested();
-				var matches = new List<AssemblyDef>();
-				foreach (var candidate in candidates) {
-					var canonical = candidate.Find(embedded.FullName, false);
-					if (canonical is not null && IsEquivalentInteropType(embedded, canonical))
-						matches.Add(candidate);
-				}
-				if (matches.Count == 0)
-					continue;
-				if (matches.Count > 1 || referencedInteropAssemblies.Exists(a =>
-					a.Find(embedded.FullName, false) is TypeDef canonical && IsEquivalentInteropType(embedded, canonical)))
-					ambiguous.UnionWith(matches);
-			}
-			foreach (var candidate in candidates) {
-				if (!ambiguous.Contains(candidate) && !assemblies.ContainsKey(candidate))
-					assemblies.Add(candidate, candidate);
-			}
-		}
-
-		static bool IsEquivalentInteropType(TypeDef embedded, TypeDef canonical) =>
-			!canonical.CustomAttributes.IsDefined("System.Runtime.InteropServices.TypeIdentifierAttribute") &&
-			embedded.FullName == canonical.FullName && TIAHelper.Equivalent(embedded, canonical);
 
 		IEnumerable<AssemblyDef> GetAssemblies(ModuleDef module, IEnumerable<string> extraAssemblyReferences) {
 			var asm = module.Assembly;
