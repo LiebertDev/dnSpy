@@ -256,6 +256,8 @@ namespace dnSpy.AsmEditor.Compiler {
 			var td = b.Resolve(sourceModule);
 			if (td is null)
 				return false;
+			if (TIAHelper.Equivalent(a, td))
+				return true;
 			return Equals(a.Module, td.Module) && Equals(a.DefinitionAssembly, td.DefinitionAssembly);
 		}
 
@@ -270,6 +272,9 @@ namespace dnSpy.AsmEditor.Compiler {
 		bool TypeDefScopeEquals(TypeDef? a, TypeDef? b) {
 			if (a is null || b is null)
 				return false;
+			// The CLR treats equivalent No-PIA types as the same type
+			if (TIAHelper.Equivalent(a, b))
+				return true;
 			return Equals(a.Module, b.Module);
 		}
 
@@ -497,6 +502,9 @@ namespace dnSpy.AsmEditor.Compiler {
 			else if ((bAsm = scope as AssemblyRef) is not null) {
 				var aMod = a.Module;
 				result = aMod is not null && Equals(aMod.Assembly, bAsm, b);
+				// Eg. a No-PIA local type and its canonical type in the PIA
+				if (!result)
+					result = TypeDefScopeEquals(a, b.Resolve(sourceModule));
 			}
 			else {
 				result = false;

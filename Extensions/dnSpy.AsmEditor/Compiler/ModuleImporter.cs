@@ -1575,10 +1575,30 @@ namespace dnSpy.AsmEditor.Compiler {
 				}
 				if (IsSource(tr2.ResolutionScope))
 					throw new InvalidOperationException();
+
+				var equivalentType = FindEquivalentTypeInTargetModule(tr);
+				if (equivalentType is not null) {
+					importedType = null;
+					return equivalentType;
+				}
 			}
 
 			importedType = null;
 			return null;
+		}
+
+		/// <summary>
+		/// Finds the target module's No-PIA local type of a canonical (PIA) type. The compiler would use
+		/// the local type if it embedded the interop types, so the target module needs no reference to the PIA.
+		/// </summary>
+		TypeDef? FindEquivalentTypeInTargetModule(TypeRef tr) {
+			var targetType = targetModule.Find(tr);
+			if (targetType is null || !TIAHelper.IsLocalType(targetType))
+				return null;
+			var type = tr.Resolve(sourceModule);
+			if (type is null || !TIAHelper.Equivalent(targetType, type))
+				return null;
+			return targetType;
 		}
 
 		bool IsSource(IResolutionScope scope) {

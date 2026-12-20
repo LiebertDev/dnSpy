@@ -17,6 +17,7 @@
     along with dnSpy.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using dnlib.DotNet;
@@ -63,13 +64,27 @@ namespace dnSpy.AsmEditor.Compiler {
 			if (asm is null)
 				return null;
 
-			return Save(CreateRef(asm.ManifestModule));
+			return Save(CreateRef(asm.ManifestModule, Array.Empty<TypeDef>()));
 		}
 
-		public CompilerMetadataReference? Create(AssemblyDef asm) => Save(CreateRef(asm.ManifestModule));
-		public CompilerMetadataReference? Create(ModuleDef module) => Save(CreateRef(module));
+		public CompilerMetadataReference? Create(AssemblyDef asm) => Create(asm, Array.Empty<TypeDef>());
+		public CompilerMetadataReference? Create(ModuleDef module) => Create(module, Array.Empty<TypeDef>());
 
-		unsafe (RawModuleBytes rawData, CompilerMetadataReference mdRef) CreateRef(ModuleDef module) {
+		/// <summary>
+		/// Creates a reference to <paramref name="asm"/>
+		/// </summary>
+		/// <param name="asm">Assembly</param>
+		/// <param name="localTypesToExpose">No-PIA local types of the edited module that the compiler should see as ordinary types</param>
+		public CompilerMetadataReference? Create(AssemblyDef asm, IReadOnlyCollection<TypeDef> localTypesToExpose) => Save(CreateRef(asm.ManifestModule, localTypesToExpose));
+
+		/// <summary>
+		/// Creates a reference to <paramref name="module"/>
+		/// </summary>
+		/// <param name="module">Module</param>
+		/// <param name="localTypesToExpose">No-PIA local types of the edited module that the compiler should see as ordinary types</param>
+		public CompilerMetadataReference? Create(ModuleDef module, IReadOnlyCollection<TypeDef> localTypesToExpose) => Save(CreateRef(module, localTypesToExpose));
+
+		unsafe (RawModuleBytes rawData, CompilerMetadataReference mdRef) CreateRef(ModuleDef module, IReadOnlyCollection<TypeDef> localTypesToExpose) {
 			var moduleData = rawModuleBytesProvider.GetRawModuleBytes(module);
 			if (moduleData is null)
 				return default;
@@ -79,7 +94,7 @@ namespace dnSpy.AsmEditor.Compiler {
 				if (!moduleData.IsFileLayout)
 					return default;
 
-				var patcher = new ModulePatcher(moduleData, moduleData.IsFileLayout, tempAssembly, editedModule, nonNestedEditedType);
+				var patcher = new ModulePatcher(moduleData, moduleData.IsFileLayout, tempAssembly, editedModule, nonNestedEditedType, localTypesToExpose);
 				if (!patcher.Patch(module, out var newModuleData))
 					return default;
 				if (moduleData != newModuleData) {

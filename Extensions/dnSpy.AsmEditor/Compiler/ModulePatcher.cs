@@ -18,6 +18,7 @@
 */
 
 using System;
+using System.Collections.Generic;
 using dnlib.DotNet;
 using dnSpy.AsmEditor.Compiler.MDEditor;
 using dnSpy.Contracts.ETW;
@@ -29,13 +30,15 @@ namespace dnSpy.AsmEditor.Compiler {
 		readonly IAssembly tempAssembly;
 		readonly ModuleDef editedModule;
 		readonly TypeDef? nonNestedEditedType;
+		readonly IReadOnlyCollection<TypeDef> localTypesToExpose;
 
-		public ModulePatcher(RawModuleBytes moduleData, bool isFileLayout, IAssembly tempAssembly, ModuleDef editedModule, TypeDef? nonNestedEditedType) {
+		public ModulePatcher(RawModuleBytes moduleData, bool isFileLayout, IAssembly tempAssembly, ModuleDef editedModule, TypeDef? nonNestedEditedType, IReadOnlyCollection<TypeDef> localTypesToExpose) {
 			this.moduleData = moduleData;
 			this.isFileLayout = isFileLayout;
 			this.tempAssembly = tempAssembly;
 			this.editedModule = editedModule;
 			this.nonNestedEditedType = nonNestedEditedType;
+			this.localTypesToExpose = localTypesToExpose;
 		}
 
 		public unsafe bool Patch(ModuleDef module, out RawModuleBytes newModuleData) {
@@ -49,7 +52,8 @@ namespace dnSpy.AsmEditor.Compiler {
 				MDPatcherUtils.ReferencesModule(module, nonNestedEditedType?.Module) &&
 				!module.Assembly.IsCorLib();
 			bool addIVT = module == editedModule || MDPatcherUtils.HasModuleInternalAccess(module, editedModule);
-			if (fixTypeDefRefs || addIVT) {
+			bool exposeLocalTypes = module == editedModule && localTypesToExpose.Count != 0;
+			if (fixTypeDefRefs || addIVT || exposeLocalTypes) {
 				DnSpyEventSource.Log.EditCodePatchModuleStart(module.Location);
 				using (var md = MDPatcherUtils.TryCreateMetadata(moduleData, isFileLayout)) {
 					if (md is null)
@@ -60,7 +64,9 @@ namespace dnSpy.AsmEditor.Compiler {
 						options |= MDEditorPatcherOptions.UpdateTypeReferences;
 					if (addIVT)
 						options |= MDEditorPatcherOptions.AllowInternalAccess;
-					var patcher = new MDEditorPatcher(moduleData, mdEditor, tempAssembly, nonNestedEditedType, options);
+					if (exposeLocalTypes)
+						options |= MDEditorPatcherOptions.ExposeLocalTypes;
+					var patcher = new MDEditorPatcher(moduleData, mdEditor, tempAssembly, nonNestedEditedType, localTypesToExpose, options);
 					patcher.Patch(module);
 					if (mdEditor.MustRewriteMetadata()) {
 						var stream = new MDWriterMemoryStream();

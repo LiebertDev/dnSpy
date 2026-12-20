@@ -48,6 +48,7 @@ namespace dnSpy.AsmEditor.Compiler {
 
 		public IEnumerable<ModuleDef> Find(IEnumerable<string> extraAssemblyReferences) {
 			Initialize(extraAssemblyReferences);
+			AddCanonicalInteropAssemblies();
 			yield return module;
 			foreach (var asm in assemblies.Values) {
 				foreach (var m in asm.Modules) {
@@ -65,6 +66,81 @@ namespace dnSpy.AsmEditor.Compiler {
 				else if (asm.Version > otherAsm.Version)
 					assemblies[asm] = asm;
 			}
+		}
+
+		/// <summary>
+		/// A module that embeds interop types (No-PIA) has no reference to the PIA, but the compiler still
+		/// needs the PIA when a referenced assembly uses its canonical types. Adds the PIAs that the found
+		/// assemblies reference and that define the canonical types of the module's local types.
+		/// </summary>
+		void AddCanonicalInteropAssemblies() {
+			var localTypes = new Dictionary<string, TypeDef>(StringComparer.Ordinal);
+			foreach (var type in module.GetTypes()) {
+				if (TIAHelper.IsLocalType(type))
+					localTypes[type.FullName] = type;
+			}
+			if (localTypes.Count == 0)
+				return;
+
+			var resolvedReferences = new Dictionary<IAssembly, AssemblyDef?>(AssemblyNameComparer.CompareAll);
+			foreach (var asm in assemblies.Values) {
+				foreach (var m in asm.Modules) {
+					foreach (var typeRef in m.GetTypeRefs()) {
+						cancellationToken.ThrowIfCancellationRequested();
+						if (!localTypes.ContainsKey(typeRef.FullName))
+							continue;
+						if (typeRef.GetNonNestedTypeRefScope() is not TypeRef nonNestedTypeRef || nonNestedTypeRef.ResolutionScope is not AssemblyRef asmRef)
+							continue;
+						if (assemblies.ContainsKey(asmRef) || resolvedReferences.ContainsKey(asmRef))
+							continue;
+						resolvedReferences.Add(asmRef, Resolve(m, asmRef));
+					}
+				}
+			}
+
+			var candidates = new List<AssemblyDef>();
+			foreach (var asm in resolvedReferences.Values) {
+				if (asm is not null && !candidates.Contains(asm))
+					candidates.Add(asm);
+			}
+			if (candidates.Count == 0)
+				return;
+
+			// The compiler can't pick a canonical type that is defined in more than one assembly, so
+			// only add a PIA if no other assembly defines any of its canonical types.
+			var allAssemblies = new List<AssemblyDef>(assemblies.Values);
+			allAssemblies.AddRange(candidates);
+			var canonicalTypeOwners = new Dictionary<TypeDef, List<AssemblyDef>>();
+			foreach (var localType in localTypes.Values) {
+				foreach (var asm in allAssemblies) {
+					cancellationToken.ThrowIfCancellationRequested();
+					if (asm == module.Assembly || !DefinesCanonicalType(asm, localType))
+						continue;
+					if (!canonicalTypeOwners.TryGetValue(localType, out var owners))
+						canonicalTypeOwners.Add(localType, owners = new List<AssemblyDef>());
+					owners.Add(asm);
+				}
+			}
+			foreach (var candidate in candidates) {
+				bool definesCanonicalType = false;
+				bool isAmbiguous = false;
+				foreach (var owners in canonicalTypeOwners.Values) {
+					if (!owners.Contains(candidate))
+						continue;
+					definesCanonicalType = true;
+					isAmbiguous |= owners.Count > 1;
+				}
+				if (definesCanonicalType && !isAmbiguous)
+					assemblies[candidate] = candidate;
+			}
+		}
+
+		static bool DefinesCanonicalType(AssemblyDef asm, TypeDef localType) {
+			foreach (var m in asm.Modules) {
+				if (TIAHelper.FindCanonicalType(localType, m) is not null)
+					return true;
+			}
+			return false;
 		}
 
 		IEnumerable<AssemblyDef> GetAssemblies(ModuleDef module, IEnumerable<string> extraAssemblyReferences) {

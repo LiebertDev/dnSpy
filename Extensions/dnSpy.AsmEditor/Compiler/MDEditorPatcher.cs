@@ -31,6 +31,7 @@ namespace dnSpy.AsmEditor.Compiler {
 		None							= 0,
 		UpdateTypeReferences			= 0x0000_0001,
 		AllowInternalAccess				= 0x0000_0002,
+		ExposeLocalTypes				= 0x0000_0004,
 	}
 
 	unsafe struct MDEditorPatcher {
@@ -38,6 +39,7 @@ namespace dnSpy.AsmEditor.Compiler {
 		readonly byte* peFile;
 		readonly IAssembly tempAssembly;
 		readonly TypeDef? nonNestedEditedType;
+		readonly IReadOnlyCollection<TypeDef> localTypesToExpose;
 		readonly RemappedTypeTokens remappedTypeTokens;
 		readonly List<byte> sigBuilder;
 		readonly MetadataEditor mdEditor;
@@ -46,12 +48,14 @@ namespace dnSpy.AsmEditor.Compiler {
 
 		bool UpdateTypeReferences => (options & MDEditorPatcherOptions.UpdateTypeReferences) != 0;
 		bool AllowInternalAccess => (options & MDEditorPatcherOptions.AllowInternalAccess) != 0;
+		bool ExposeLocalTypes => (options & MDEditorPatcherOptions.ExposeLocalTypes) != 0;
 
-		public MDEditorPatcher(RawModuleBytes moduleData, MetadataEditor mdEditor, IAssembly tempAssembly, TypeDef? nonNestedEditedType, MDEditorPatcherOptions options) {
+		public MDEditorPatcher(RawModuleBytes moduleData, MetadataEditor mdEditor, IAssembly tempAssembly, TypeDef? nonNestedEditedType, IReadOnlyCollection<TypeDef> localTypesToExpose, MDEditorPatcherOptions options) {
 			this.moduleData = moduleData;
 			peFile = (byte*)moduleData.Pointer;
 			this.tempAssembly = tempAssembly;
 			this.nonNestedEditedType = nonNestedEditedType;
+			this.localTypesToExpose = localTypesToExpose;
 			remappedTypeTokens = new RemappedTypeTokens(nonNestedEditedType);
 			sigBuilder = new List<byte>();
 			this.mdEditor = mdEditor;
@@ -72,8 +76,40 @@ namespace dnSpy.AsmEditor.Compiler {
 				PatchTypeRefsToEditedType(nonNestedEditedType);
 				PatchTypeTokenReferences(nonNestedEditedType);
 			}
+			if (ExposeLocalTypes)
+				RemoveTypeIdentifierAttributes(module);
 			if (AllowInternalAccess)
 				AddInternalsVisibleToAttribute();
+		}
+
+		static readonly UTF8String interopServicesNamespace = new UTF8String("System.Runtime.InteropServices");
+		static readonly UTF8String typeIdentifierAttributeName = new UTF8String("TypeIdentifierAttribute");
+
+		/// <summary>
+		/// Removes the TypeIdentifierAttribute from the local types that should be exposed. The C# compiler
+		/// hides local types in referenced assemblies, so without this, code that uses them wouldn't compile.
+		/// </summary>
+		void RemoveTypeIdentifierAttributes(ModuleDef module) {
+			var typeRids = new HashSet<uint>();
+			foreach (var type in localTypesToExpose) {
+				if (type.Module == module)
+					typeRids.Add(type.Rid);
+			}
+			if (typeRids.Count == 0)
+				return;
+
+			mdEditor.TablesHeap.CustomAttributeTable.FilterRows(row => !IsTypeIdentifierAttribute(module, typeRids, row));
+		}
+
+		static bool IsTypeIdentifierAttribute(ModuleDef module, HashSet<uint> typeRids, RawCustomAttributeRow row) {
+			if (!CodedToken.HasCustomAttribute.Decode(row.Parent, out MDToken parent))
+				return false;
+			if (parent.Table != Table.TypeDef || !typeRids.Contains(parent.Rid))
+				return false;
+			if (!CodedToken.CustomAttributeType.Decode(row.Type, out MDToken ctorToken))
+				return false;
+			var ctor = module.ResolveToken(ctorToken.Raw) as IMethod;
+			return MDPatcherUtils.CheckTypeDefOrTypeRefName(ctor?.DeclaringType, interopServicesNamespace, typeIdentifierAttributeName);
 		}
 
 		void DeleteTypeDef(MetadataEditor mdEditor, TypeDef nonNestedTypeDef) {

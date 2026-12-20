@@ -401,6 +401,9 @@ namespace dnSpy.AsmEditor.Compiler {
 			cancellationToken.ThrowIfCancellationRequested();
 
 			var modules = new HashSet<ModuleDef>(new MetadataReferenceFinder(sourceModule, cancellationToken).Find(extraAssemblyReferences));
+			// The compiler uses the canonical types of No-PIA local types. If a local type has no canonical
+			// type in the references, it must be exposed as an ordinary type or the code can't use it.
+			var localTypesToExpose = TIAHelper.GetLocalTypesWithoutCanonicalType(sourceModule, modules);
 
 			var mdRefs = new List<CompilerMetadataReference>();
 			foreach (var module in modules) {
@@ -408,9 +411,9 @@ namespace dnSpy.AsmEditor.Compiler {
 
 				CompilerMetadataReference? cmr;
 				if (module.IsManifestModule)
-					cmr = assemblyReferenceResolver.Create(module.Assembly);
+					cmr = assemblyReferenceResolver.Create(module.Assembly, localTypesToExpose);
 				else
-					cmr = assemblyReferenceResolver.Create(module);
+					cmr = assemblyReferenceResolver.Create(module, localTypesToExpose);
 				if (cmr is null)
 					continue;
 

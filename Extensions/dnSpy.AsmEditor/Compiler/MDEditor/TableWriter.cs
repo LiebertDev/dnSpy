@@ -40,18 +40,21 @@ namespace dnSpy.AsmEditor.Compiler.MDEditor {
 		}
 
 		sealed class CustomAttributeTableWriter : TableWriter {
-			readonly RawCustomAttributeRow[] sortedRows;
+			readonly (RawCustomAttributeRow Row, int Index)[] sortedRows;
 
 			public CustomAttributeTableWriter(TablesMDHeap.TableInfo<RawCustomAttributeRow> info) : base(info) {
-				this.sortedRows = new RawCustomAttributeRow[info.Rows];
-				var sortedRows = this.sortedRows;
+				sortedRows = new (RawCustomAttributeRow, int)[info.Rows];
 				for (int i = 0; i < sortedRows.Length; i++)
-					sortedRows[i] = info.Get((uint)i + 1);
-				Array.Sort(sortedRows, (a, b) => a.Parent.CompareTo(b.Parent));
+					sortedRows[i] = (info.Get((uint)i + 1), i);
+				// Array.Sort() isn't stable. Keep the original order of the attributes of each parent.
+				Array.Sort(sortedRows, (a, b) => {
+					int c = a.Row.Parent.CompareTo(b.Row.Parent);
+					return c != 0 ? c : a.Index.CompareTo(b.Index);
+				});
 			}
 
 			public override void WriteRow(uint rowIndex, IList<ColumnInfo> newColumns, byte[] destination, int destinationIndex) =>
-				WriteRow(ref sortedRows[rowIndex], RawRowColumnReader.ReadCustomAttributeColumn, newColumns, destination, destinationIndex);
+				WriteRow(ref sortedRows[rowIndex].Row, RawRowColumnReader.ReadCustomAttributeColumn, newColumns, destination, destinationIndex);
 		}
 
 		protected void WriteRow<TRow>(ref TRow row, RawRowColumnReader.ReadColumnDelegate<TRow> readColumn, IList<ColumnInfo> newColumns, byte[] destination, int destinationIndex) where TRow : struct {
@@ -88,11 +91,12 @@ namespace dnSpy.AsmEditor.Compiler.MDEditor {
 		}
 
 		public static TableWriter Create(TablesMDHeap.TableInfo info) {
+			// Rows can be added and removed, so the row count alone can't tell whether the table is still sorted
+			if (info.MDTable.Table == Table.CustomAttribute && info.HasChanges)
+				return new CustomAttributeTableWriter((TablesMDHeap.TableInfo<RawCustomAttributeRow>)info);
+
 			if (info.HasNewRows) {
 				switch (info.MDTable.Table) {
-				case Table.CustomAttribute:
-					return new CustomAttributeTableWriter((TablesMDHeap.TableInfo<RawCustomAttributeRow>)info);
-
 				case Table.InterfaceImpl:
 				case Table.Constant:
 				case Table.FieldMarshal:

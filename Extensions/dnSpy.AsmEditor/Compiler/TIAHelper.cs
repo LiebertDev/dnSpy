@@ -22,6 +22,7 @@
 // See coreclr/src/vm/siginfo.cpp
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using dnlib.DotNet;
 
@@ -243,6 +244,44 @@ namespace dnSpy.AsmEditor.Compiler {
 			if (TIAHelper.GetInfo(td) is null)
 				return false;
 			return TIAHelper.CheckEquivalent(td);
+		}
+
+		/// <summary>
+		/// Checks whether <paramref name="td"/> is a No-PIA local type. The C# compiler hides local types
+		/// in referenced assemblies and uses their canonical (PIA) types in their place.
+		/// </summary>
+		public static bool IsLocalType(TypeDef td) => td.CustomAttributes.IsDefined("System.Runtime.InteropServices.TypeIdentifierAttribute");
+
+		/// <summary>
+		/// Finds the canonical type of a No-PIA local type in <paramref name="module"/>
+		/// </summary>
+		public static TypeDef? FindCanonicalType(TypeDef localType, ModuleDef module) {
+			var type = module.Find(localType.FullName, false);
+			if (type is null || IsLocalType(type))
+				return null;
+			return Equivalent(localType, type) ? type : null;
+		}
+
+		/// <summary>
+		/// Gets the local types of <paramref name="module"/> whose canonical types aren't defined by any of <paramref name="references"/>
+		/// </summary>
+		public static List<TypeDef> GetLocalTypesWithoutCanonicalType(ModuleDef module, IEnumerable<ModuleDef> references) {
+			var localTypes = new List<TypeDef>();
+			foreach (var type in module.GetTypes()) {
+				if (IsLocalType(type))
+					localTypes.Add(type);
+			}
+			if (localTypes.Count == 0)
+				return localTypes;
+
+			foreach (var reference in references) {
+				if (reference == module)
+					continue;
+				localTypes.RemoveAll(a => FindCanonicalType(a, reference) is not null);
+				if (localTypes.Count == 0)
+					break;
+			}
+			return localTypes;
 		}
 	}
 }
